@@ -34,8 +34,23 @@ class LinuxTimer(DataSource):
 
     def __init__(self, name):
         super().__init__(name)
-        self._period_secs = 1
+        self._period_usecs = 1
         self._counter = 0
+        self._synch_time_next_cycle_us = 0
+        self._sleep_nature = 'Default'
+
+    def initialise(self, cfg_data):
+        ok = super().initialise(cfg_data)
+        if ok:
+            (ok, self._sleep_nature) = self.read_parameter(cfg_data, 'SleepNature', required=True)
+            if ok:
+                sleep_natures = ['Busy', 'SemiBusy', 'Default']
+                ok = self._sleep_nature in sleep_natures
+                if ok:
+                    logger.info(f'The selected SleepNature is {self._sleep_nature}')
+                else:
+                    logger.critical(f'The SleepNature {self._sleep_nature} is not supported. The supported SleepNature types are {sleep_natures}')
+            return ok
 
     def get_broker_class(self, signal_name, signal_direction):
         ret = None
@@ -44,7 +59,7 @@ class LinuxTimer(DataSource):
                 if 'Frequency' in self._signals_def[signal_name]:
                     frequency = self._signals_def[signal_name]['Frequency']
                     if frequency > 0:
-                        self._period_secs = 1/frequency
+                        self._period_usecs = int(1e6/frequency)
                         ret = MemoryMapSynchronisedInputBroker
                 else:
                     ret = MemoryMapInputBroker
@@ -67,11 +82,30 @@ class LinuxTimer(DataSource):
 
 
     def synchronise(self):
-        time.sleep(self._period_secs) 
+        synch_time_us = int(time.time() * 1e6)
+        sleep_time_diff_us = 0
+        if self._synch_time_next_cycle_us != 0:
+            sleep_time_us = self._synch_time_next_cycle_us - synch_time_us
+            while sleep_time_us < 0: #Lost counts
+                sleep_time_us += self._period_usecs
+                self._counter += 1
+
+            sleep_time_before_sleep_us = int(time.time() * 1e6)
+            if 'Busy' in self._sleep_nature:
+                time_to_busy_sleep = (sleep_time_before_sleep_us + sleep_time_us) / 1e6
+                while time.time() < time_to_busy_sleep:
+                    pass
+            else:
+                sleep_time_s = float(sleep_time_us) / 1e6 
+                time.sleep(sleep_time_s) 
+            sleep_time_diff_us = (int(time.time() * 1e6) - sleep_time_before_sleep_us) - self._period_usecs #over/under splept?
+        synch_time_us = int(time.time() * 1e6)
+        self._synch_time_next_cycle_us = synch_time_us + self._period_usecs - sleep_time_diff_us
+        
         for idx, signal_name in enumerate(self._signals_def):
             if idx == 0:
                 self._signals_def[signal_name]['Value'] = self._counter
             elif idx == 1:
-                self._signals_def[signal_name]['Value'] = int(self._counter * self._period_secs * 1e6)
+                self._signals_def[signal_name]['Value'] = int(self._counter * self._period_usecs)
         self._counter += 1
         return True

@@ -36,7 +36,8 @@ MARTE2_TYPE_TO_STRUCT = {
     'uint64': 'Q',
     'int64': 'q',
     'float32': 'f',
-    'float64': 'd'
+    'float64': 'd',
+    'char8': 'b'
 }
 
 def is_type_structured(signal_type):

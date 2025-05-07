@@ -21,6 +21,8 @@ __date__ = '05/05/2025'
 ###
 import logging
 import struct
+import threading
+import time
 
 from enum import Enum
 from marte2py.core import l1portability
@@ -85,6 +87,9 @@ class GAM(MARTeObject):
     def execute(self):
         return True
 
+    def get_timing_signal_name(self):
+        return f'{self.name}_ExecTime'
+
 class IOGAM(GAM):
 
     def __init__(self, name):
@@ -120,7 +125,7 @@ class IOGAM(GAM):
                 input_signals_values += input_signal_value
             else:
                 input_signals_values.append(input_signal_value)
-        
+
         packed_input_data = struct.pack(self._struct_input_format, *input_signals_values)
         unpacked_output_data = list(struct.unpack(self._struct_output_format, packed_input_data))
         unpacked_output_data_idx = 0
@@ -163,9 +168,98 @@ class FlattenedStructIOGAM(IOGAM):
         self._required_input_signals = True
         self._required_output_signals = True
         ok = super().initialise(cfg_data)
+
+        if ok:
+            ok = 'InputSignals' in cfg_data
+            if not ok:
+                logger.critical('InputSignals shall be set')
+        if ok:
+            ok = len(cfg_data['InputSignals']) == 1
+            if not ok:
+                logger.critical('Exactly one signal shall be set')
+        data_source_name = None
+        if ok:
+            signal_name, signal_dict = next(iter(cfg_data['InputSignals'].items()))
+            (ok, data_source_name) = self.read_parameter(signal_dict, 'DataSource', required=True)
+        signal_type = None
+        if ok:
+            (ok, signal_type) = self.read_parameter(signal_dict, 'Type', required=True)
+        signal_n_elements = 1
+        if ok:
+            (ok, signal_n_elements) = self.read_parameter(signal_dict, 'NumberOfElements', required=False, default_value=1)
+        if ok:
+            del(cfg_data['InputSignals'][signal_name])
+            ok = signal_type in ObjectRegistryDatabase.TYPE_REGISTER
+            if not ok:
+                logger.critical(f'Could not find the structured signal type {signal_type}')
+        if ok:
+            struct_def = ObjectRegistryDatabase.TYPE_REGISTER[signal_type]
+            signal_path_tracker = [(signal_name, signal_n_elements, None)]
+            ok = self._traverse_struct_signal(struct_def, signal_path_tracker, cfg_data['InputSignals'], data_source_name)
         return ok
  
-    
+    def _traverse_struct_signal(self, struct_def, signal_path_tracker, gam_signal_dict, data_source_name):
+        ok = True
+        for struct_member_name in struct_def:
+            struct_member = struct_def[struct_member_name]
+            if isinstance(struct_member, dict):
+                struct_member_n_elements = struct_member['NumberOfElements']
+                struct_member_n_dimensions = 0
+                if 'NumberOfDimensions' in struct_member:
+                    struct_member_n_dimensions = struct_member['NumberOfDimensions'] #Multidimensions still not supported
+                struct_member_type  = struct_member['Type']
+                if struct_member_n_dimensions > 1:
+                    ok = False
+                    logger.critical(f'NumberOfDimensions > 1 is not supported')
+                    break
+                if struct_member_type == 'char8':
+                    struct_member_n_elements = 1
+                
+                if l1portability.is_type_structured(struct_member_type):
+                    signal_path_tracker.append((struct_member_name, struct_member_n_elements, None))
+                    ok = struct_member_type in ObjectRegistryDatabase.TYPE_REGISTER
+                    if ok:
+                        member_struct_def = ObjectRegistryDatabase.TYPE_REGISTER[struct_member_type]
+                        ok = self._traverse_struct_signal(member_struct_def, signal_path_tracker, gam_signal_dict, data_source_name)
+                    else:
+                        logger.critical(f'Could not find the structured signal type {struct_member_type}')
+                        break
+                else:
+                    signal_path_tracker.append((struct_member_name, struct_member_n_elements, struct_member_type))
+                    ok = self._write_signal('', signal_path_tracker, gam_signal_dict, data_source_name)
+
+                signal_path_tracker.pop()
+            if not ok:
+                break
+
+        return ok
+
+    def _write_signal(self, full_path_name, signal_path_tracker, gam_signal_dict, data_source_signal):
+        ok = True
+        signal_path_name = signal_path_tracker[0][0]
+        signal_path_n_elements = signal_path_tracker[0][1]
+        signal_path_type = signal_path_tracker[0][2]
+        full_path_name += signal_path_name
+        if signal_path_type is None:
+            if signal_path_n_elements > 1:
+                for i in range(signal_path_n_elements):
+                    full_path_name_arr = f'{full_path_name}[{i}].'
+                    ok = self._write_signal(full_path_name_arr, signal_path_tracker[1:], gam_signal_dict, data_source_signal)
+                    if not ok:
+                        break
+            else:
+                full_path_name += '.'
+                ok = self._write_signal(full_path_name, signal_path_tracker[1:], gam_signal_dict, data_source_signal)
+        else:
+            signal_n = len(gam_signal_dict)
+            signal_name = f'S{signal_n}'
+            gam_signal_dict[signal_name] = {
+                'Type': signal_path_type,
+                'NumberOfElements': signal_path_n_elements,
+                'DataSource': data_source_signal,
+                'Alias': full_path_name
+            }
+        return ok
         
 class BrokerI():
 
@@ -198,6 +292,9 @@ class BrokerI():
     def data_source(self):
         return self._data_source
     
+    def get_timing_signal_name(self):
+        return None
+    
     def execute(self):
         for cpy in self._copy_table:
             if isinstance(cpy[0]['Value'], list) or isinstance(cpy[1]['Value'], list):
@@ -223,6 +320,9 @@ class MemoryMapInputBroker(BrokerI):
         
         logger.debug(f'Going to copy {len(self._copy_table)} signals from {data_source.name} to {fun.name}')
         return True
+    
+    def get_timing_signal_name(self):
+        return f'{self.fun.name}_ReadTime'
 
 class MemoryMapOutputBroker(BrokerI):
 
@@ -242,6 +342,9 @@ class MemoryMapOutputBroker(BrokerI):
         logger.debug(f'Going to copy {len(self._copy_table)} signals from {fun.name} to {data_source.name}')
         return True
     
+    def get_timing_signal_name(self):
+        return f'{self.fun.name}_ExecTime'
+
 class MemoryMapSynchronisedInputBroker(MemoryMapInputBroker):
 
     def __init__(self):
@@ -408,7 +511,6 @@ class RealTimeThread(ReferenceContainer):
                 logger.critical(f'Functions are not defined for the RealTimeThread {self.name}')
         return ok
 
-import threading
 class GAMScheduler(MARTeObject):
 
     def __init__(self, name):
@@ -417,6 +519,8 @@ class GAMScheduler(MARTeObject):
         self._current_rt_threads = []
         self._current_state = None
         self._running = False
+        self._timings_data_source = None
+        self._last_start_time = 0
 
     def configure_scheduler(self, rt_app):
         ok = True
@@ -425,6 +529,8 @@ class GAMScheduler(MARTeObject):
             if not ok:
                 logger.critical(f'Failed to configure state with name {state.name}')
                 break
+        if ok:
+            self._timings_data_source = rt_app.timings_data_source
         return ok
     
     def prepare_next_state(self, current_state, next_state):
@@ -460,11 +566,21 @@ class GAMScheduler(MARTeObject):
     
     def _execute_single_cycle(self, state_name, thread_name):
         ok = True
+        start_time_us = int(time.time() * 1e6)
         for idx, executable in enumerate(self._executables[state_name][thread_name]):
             ok = executable.execute()
+            exec_time_us = int(time.time() * 1e6) - start_time_us
+            self._timings_data_source.update_timing_signal(executable.get_timing_signal_name(), exec_time_us)
             if not ok:
                 logger.critical(f'Failed to execute single cycle: {executable.name}')
                 break
+        
+        current_time = int(time.time() * 1e6)
+        if self._last_start_time != 0:
+            signal_name = f'{state_name}.{thread_name}_CycleTime'
+            cycle_time = current_time - self._last_start_time
+            self._timings_data_source.update_timing_signal(signal_name, cycle_time)
+        self._last_start_time = current_time
 
         return ok
         
@@ -522,6 +638,15 @@ class TimingDataSource(DataSource):
     def __init__(self, name):
         super().__init__(name)
 
+    def add_timing_signal(self, signal_name):
+        self._signals_def[signal_name] = {
+            'Type': 'uint32',
+            'Value': 0
+        }
+
+    def update_timing_signal(self, signal_name, time_us):
+        self._signals_def[signal_name]['Value'] = time_us
+
 class RealTimeApplication(ReferenceContainer):
 
     def __init__(self, name):
@@ -554,6 +679,10 @@ class RealTimeApplication(ReferenceContainer):
     @property
     def output_brokers(self):
         return self._output_brokers
+    
+    @property
+    def timings_data_source(self):
+        return self._timings_data_source
 
     def configure(self):
         logger.info(f'Going to configure the RealTimeApplication with name: {self.name}')
@@ -583,6 +712,8 @@ class RealTimeApplication(ReferenceContainer):
                 logger.critical('Scheduler not found in the RealTimeApplication')
 
         if ok:
+            ok = self._add_timing_signals()
+        if ok:
             ok = self._flatten_data_sources_types(self._data_sources)
         if ok:
             ok = self._resolve_signals_all_states()
@@ -608,6 +739,23 @@ class RealTimeApplication(ReferenceContainer):
     
     def stop(self):
         ok = self._scheduler.stop()
+        return ok
+    
+    def _add_timing_signals(self):
+        self._timings_data_source = self.data_sources.find('Timings')
+        ok = self._timings_data_source is not None
+        if ok:
+            for fun in self._functions:
+                self._timings_data_source.add_timing_signal(f'{fun.name}_ReadTime')
+                self._timings_data_source.add_timing_signal(f'{fun.name}_ExecTime')
+                self._timings_data_source.add_timing_signal(f'{fun.name}_WriteTime')
+        else:
+            logger.critical(f'Timings DataSource missing')
+        if ok:
+            for state in self._states:
+                for rt_threads in state:
+                    for rt_thread in rt_threads:
+                        self._timings_data_source.add_timing_signal(f'{state.name}.{rt_thread.name}_CycleTime')
         return ok
     
     def _flatten_functions_types(self, functions_container):

@@ -21,6 +21,17 @@ __date__ = '05/05/2025'
 ###
 import logging
 
+###
+# Globals
+###
+logger = logging.getLogger(__name__)
+
+try:
+    import pvaccess
+except Exception as ImportError:
+    logger.critical(f'pvaccess it not available on this platform the PVADataSources will not work')
+
+
 from marte2py.core.l5gams import DataSource
 
 class EPICSCAOutput(DataSource):

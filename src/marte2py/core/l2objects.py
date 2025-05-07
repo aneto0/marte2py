@@ -48,6 +48,21 @@ class MARTeObject:
     def initialise(self, cfg_data):
         return True
     
+    def read_parameter(self, cfg_data, parameter_name, required = True, default_value = None):
+        ret = None
+        ok = True
+        if parameter_name in cfg_data:
+            ret = cfg_data[parameter_name]
+        if ret is None:
+            if required:
+                ok = False
+                logger.critical(f'For object with name {self.name} the parameter {parameter_name} was not specified')
+            else:
+                ret = default_value
+        if ok:
+            logger.debug(f'For object with name {self.name} the parameter {parameter_name} was loaded with value {ret}')
+        return (ok, ret)
+    
     def _load_class_instance(self, obj_name, cfg_data):
         obj_inst = None
         ok = 'Class' in cfg_data
