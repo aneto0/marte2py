@@ -28,11 +28,6 @@ from enum import Enum
 from marte2py.core import l1portability
 from marte2py.core.l2objects import ObjectRegistryDatabase, MARTeObject, ReferenceContainer
 
-###
-# Globals
-###
-logger = logging.getLogger(__name__)
-
 class SignalDirection(Enum):
     INPUT = 1
     OUTPUT = 2
@@ -67,7 +62,7 @@ class GAM(MARTeObject):
                     if isinstance(signal, dict):
                         self._input_signals_def[signal_name] = signal
             else:
-                logger.critical('InputSignals not found in the input configuration')
+                self._logger.critical('InputSignals not found in the input configuration')
         if ok:
             if self._required_output_signals:
                 ok = 'OutputSignals' in cfg_data
@@ -77,7 +72,7 @@ class GAM(MARTeObject):
                         if isinstance(signal, dict):
                             self._output_signals_def[signal_name] = signal
                 else:
-                    logger.critical('OutputSignals not found in the input configuration')
+                    self._logger.critical('OutputSignals not found in the input configuration')
 
         return ok
     
@@ -112,7 +107,7 @@ class IOGAM(GAM):
             output_size = struct.calcsize(self._struct_output_format)
             ok = input_size == output_size
             if not ok:
-                logger.critical(f'For function {self.name} the signals input size ({input_size}) does not match the output size ({output_size})')
+                self._logger.critical(f'For function {self.name} the signals input size ({input_size}) does not match the output size ({output_size})')
         return ok
     
     def execute(self):
@@ -154,7 +149,7 @@ class IOGAM(GAM):
                     ret += f'{signal_n_elements}'
                 ret += l1portability.MARTE2_TYPE_TO_STRUCT[signal_type]
             else:
-                logger.critical(f'For signal with name {signal_name}, MARTe2 type {signal_type} is not supported.')
+                self._logger.critical(f'For signal with name {signal_name}, MARTe2 type {signal_type} is not supported.')
                 break
         return (ok, ret)
 
@@ -172,11 +167,11 @@ class FlattenedStructIOGAM(IOGAM):
         if ok:
             ok = 'InputSignals' in cfg_data
             if not ok:
-                logger.critical('InputSignals shall be set')
+                self._logger.critical('InputSignals shall be set')
         if ok:
             ok = len(cfg_data['InputSignals']) == 1
             if not ok:
-                logger.critical('Exactly one signal shall be set')
+                self._logger.critical('Exactly one signal shall be set')
         data_source_name = None
         if ok:
             signal_name, signal_dict = next(iter(cfg_data['InputSignals'].items()))
@@ -191,7 +186,7 @@ class FlattenedStructIOGAM(IOGAM):
             del(cfg_data['InputSignals'][signal_name])
             ok = signal_type in ObjectRegistryDatabase.TYPE_REGISTER
             if not ok:
-                logger.critical(f'Could not find the structured signal type {signal_type}')
+                self._logger.critical(f'Could not find the structured signal type {signal_type}')
         if ok:
             struct_def = ObjectRegistryDatabase.TYPE_REGISTER[signal_type]
             signal_path_tracker = [(signal_name, signal_n_elements, None)]
@@ -210,7 +205,7 @@ class FlattenedStructIOGAM(IOGAM):
                 struct_member_type  = struct_member['Type']
                 if struct_member_n_dimensions > 1:
                     ok = False
-                    logger.critical(f'NumberOfDimensions > 1 is not supported')
+                    self._logger.critical(f'NumberOfDimensions > 1 is not supported')
                     break
                 if struct_member_type == 'char8':
                     struct_member_n_elements = 1
@@ -222,7 +217,7 @@ class FlattenedStructIOGAM(IOGAM):
                         member_struct_def = ObjectRegistryDatabase.TYPE_REGISTER[struct_member_type]
                         ok = self._traverse_struct_signal(member_struct_def, signal_path_tracker, gam_signal_dict, data_source_name)
                     else:
-                        logger.critical(f'Could not find the structured signal type {struct_member_type}')
+                        self._logger.critical(f'Could not find the structured signal type {struct_member_type}')
                         break
                 else:
                     signal_path_tracker.append((struct_member_name, struct_member_n_elements, struct_member_type))
@@ -269,6 +264,7 @@ class BrokerI():
         self._data_source = None
         self._name = None
         self._synchronising = False
+        self._logger = logging.getLogger(__name__)
 
     def setup(self, fun, data_source):
         self._fun = fun
@@ -318,7 +314,7 @@ class MemoryMapInputBroker(BrokerI):
                 data_source_signal_def = data_source.signals_def[input_signal_name]
                 self._copy_table.append((input_signal_def, data_source_signal_def))
         
-        logger.debug(f'Going to copy {len(self._copy_table)} signals from {data_source.name} to {fun.name}')
+        self._logger.debug(f'Going to copy {len(self._copy_table)} signals from {data_source.name} to {fun.name}')
         return True
     
     def get_timing_signal_name(self):
@@ -339,7 +335,7 @@ class MemoryMapOutputBroker(BrokerI):
                 data_source_signal_def = data_source.signals_def[output_signal_name]
                 self._copy_table.append((data_source_signal_def, output_signal_def))
         
-        logger.debug(f'Going to copy {len(self._copy_table)} signals from {fun.name} to {data_source.name}')
+        self._logger.debug(f'Going to copy {len(self._copy_table)} signals from {fun.name} to {data_source.name}')
         return True
     
     def get_timing_signal_name(self):
@@ -421,7 +417,7 @@ class DataSource(ReferenceContainer):
                         ret[consumer_name] = []
                     ret[consumer_name].append(broker)
                 else:
-                    logger.critical(f'Failed to setup input broker for function {consumer_name}')
+                    self._logger.critical(f'Failed to setup input broker for function {consumer_name}')
                     break
             if not ok:
                 break
@@ -453,7 +449,7 @@ class DataSource(ReferenceContainer):
                         ret[producer_name] = []
                     ret[producer_name].append(broker)
                 else:
-                    logger.critical(f'Failed to setup output broker for function {producer_name}')
+                    self._logger.critical(f'Failed to setup output broker for function {producer_name}')
                     break
             if not ok:
                 break
@@ -508,7 +504,7 @@ class RealTimeThread(ReferenceContainer):
             if ok:
                 self._function_names = cfg_data['Functions']
             else:
-                logger.critical(f'Functions are not defined for the RealTimeThread {self.name}')
+                self._logger.critical(f'Functions are not defined for the RealTimeThread {self.name}')
         return ok
 
 class GAMScheduler(MARTeObject):
@@ -527,26 +523,26 @@ class GAMScheduler(MARTeObject):
         for state in rt_app.states:
             ok = self._configure_scheduler_state(rt_app, state)
             if not ok:
-                logger.critical(f'Failed to configure state with name {state.name}')
+                self._logger.critical(f'Failed to configure state with name {state.name}')
                 break
         if ok:
             self._timings_data_source = rt_app.timings_data_source
         return ok
     
     def prepare_next_state(self, current_state, next_state):
-        logger.info(f'Changing to state {next_state} from state {current_state}')
+        self._logger.info(f'Changing to state {next_state} from state {current_state}')
         ok = next_state in self._executables
         if ok:
             self._current_state = next_state
             self._running = True
         else:
-            logger.critical(f'The state {next_state} does not exist in the executable list')
+            self._logger.critical(f'The state {next_state} does not exist in the executable list')
         return ok
     
     def execute(self):
         rt_thread_names = list(self._executables[self._current_state].keys())
         for rt_thread_name in rt_thread_names:
-            logger.info(f'In state {self._current_state} starting thread {rt_thread_name}')
+            self._logger.info(f'In state {self._current_state} starting thread {rt_thread_name}')
             rt_thread = threading.Thread(target=self._thread_execute, args=(rt_thread_name, ))
             rt_thread.start()
             self._current_rt_threads.append(rt_thread)
@@ -555,10 +551,10 @@ class GAMScheduler(MARTeObject):
     
     def stop(self):
         self._running = False
-        logger.info(f'Stopping scheduler. Going to wait for all the threads to stop.')
+        self._logger.info(f'Stopping scheduler. Going to wait for all the threads to stop.')
         for rt_thread in self._current_rt_threads:
             rt_thread.join()
-        logger.info(f'Scheduler stopped.')
+        self._logger.info(f'Scheduler stopped.')
 
     def _thread_execute(self, rt_thread_name):
         while self._running:
@@ -572,7 +568,7 @@ class GAMScheduler(MARTeObject):
             exec_time_us = int(time.time() * 1e6) - start_time_us
             self._timings_data_source.update_timing_signal(executable.get_timing_signal_name(), exec_time_us)
             if not ok:
-                logger.critical(f'Failed to execute single cycle: {executable.name}')
+                self._logger.critical(f'Failed to execute single cycle: {executable.name}')
                 break
         
         current_time = int(time.time() * 1e6)
@@ -592,10 +588,10 @@ class GAMScheduler(MARTeObject):
             for rt_thread in rt_threads:
                 ok = self._configure_scheduler_rt_thread(rt_app, state, rt_thread)
                 if not ok:
-                    logger.critical(f'Failed to configure thread with name {rt_thread.name}')
+                    self._logger.critical(f'Failed to configure thread with name {rt_thread.name}')
                     break
         else:
-            logger.critical(f'Threads not found in the State {state.name}')
+            self._logger.critical(f'Threads not found in the State {state.name}')
         return ok
     
     def _configure_scheduler_rt_thread(self, rt_app, state, rt_thread):
@@ -629,7 +625,7 @@ class GAMScheduler(MARTeObject):
                     self._executables[state.name][rt_thread.name].append(output_broker)
             else:
                 ok = False
-                logger.critical(f'Could not find {rt_thread_function_name} in the functions list')
+                self._logger.critical(f'Could not find {rt_thread_function_name} in the functions list')
                 break
         return ok
 
@@ -685,31 +681,31 @@ class RealTimeApplication(ReferenceContainer):
         return self._timings_data_source
 
     def configure(self):
-        logger.info(f'Going to configure the RealTimeApplication with name: {self.name}')
+        self._logger.info(f'Going to configure the RealTimeApplication with name: {self.name}')
 
         self._functions = self.find('Functions')
         ok = self._functions is not None
         if not ok:
-            logger.critical('Functions not found in the RealTimeApplication')
+            self._logger.critical('Functions not found in the RealTimeApplication')
         if ok:
             ok = self._flatten_functions_types(self._functions)
         if ok:
             self._data_sources = self.find('Data')
             ok = self._data_sources is not None
             if not ok:
-                logger.critical('Data not found in the RealTimeApplication')
+                self._logger.critical('Data not found in the RealTimeApplication')
 
         if ok:
             self._states = self.find('States')
             ok = self._states is not None
             if not ok:
-                logger.critical('States not found in the RealTimeApplication')
+                self._logger.critical('States not found in the RealTimeApplication')
         
         if ok:
             self._scheduler = self.find('Scheduler')
             ok = self._scheduler is not None
             if not ok:
-                logger.critical('Scheduler not found in the RealTimeApplication')
+                self._logger.critical('Scheduler not found in the RealTimeApplication')
 
         if ok:
             ok = self._add_timing_signals()
@@ -750,7 +746,7 @@ class RealTimeApplication(ReferenceContainer):
                 self._timings_data_source.add_timing_signal(f'{fun.name}_ExecTime')
                 self._timings_data_source.add_timing_signal(f'{fun.name}_WriteTime')
         else:
-            logger.critical(f'Timings DataSource missing')
+            self._logger.critical(f'Timings DataSource missing')
         if ok:
             for state in self._states:
                 for rt_threads in state:
@@ -765,7 +761,7 @@ class RealTimeApplication(ReferenceContainer):
             if not ok:
                 ok = isinstance(fun, ReferenceContainer)
             if not ok:
-                logger.critical(f'The Function with name {fun.name} is not an instance of a GAM or of a ReferenceContainer')
+                self._logger.critical(f'The Function with name {fun.name} is not an instance of a GAM or of a ReferenceContainer')
                 break
             if ok:
                 if isinstance(fun, GAM):
@@ -786,7 +782,7 @@ class RealTimeApplication(ReferenceContainer):
             if not ok:
                 ok = isinstance(data_source, ReferenceContainer)
             if not ok:
-                logger.critical(f'The DataSource with name {data_source.name} is not an instance of a DataSource or of a ReferenceContainer')
+                self._logger.critical(f'The DataSource with name {data_source.name} is not an instance of a DataSource or of a ReferenceContainer')
                 break
             if ok:
                 if isinstance(data_source, DataSource):
@@ -810,7 +806,7 @@ class RealTimeApplication(ReferenceContainer):
                         if rt_thread_function_name not in all_function_names_in_all_states:
                             all_function_names_in_all_states.append(rt_thread_function_name)
             else:
-                logger.critical(f'Threads not found in the State {state.name}')
+                self._logger.critical(f'Threads not found in the State {state.name}')
                 break
 
         if ok:
@@ -823,20 +819,20 @@ class RealTimeApplication(ReferenceContainer):
             fun = self._functions.find(fun_name)
             ok = fun is not None
             if not ok:
-                logger.critical(f'The function with name {fun_name} does not exist')
+                self._logger.critical(f'The function with name {fun_name} does not exist')
             if ok:
                 for signal_name in fun.input_signals_def:
                     fun_signal_def = fun.input_signals_def[signal_name]
                     ok = self._resolve_signal(signal_name, fun_name, fun_signal_def, SignalDirection.INPUT)
                     if not ok:
-                        logger.critical(f'Failed to resolve input signal {signal_name} for function with name {fun_name}')
+                        self._logger.critical(f'Failed to resolve input signal {signal_name} for function with name {fun_name}')
                         break
             if ok:
                 for signal_name in fun.output_signals_def:
                     fun_signal_def = fun.output_signals_def[signal_name]
                     ok = self._resolve_signal(signal_name, fun_name, fun_signal_def, SignalDirection.OUTPUT)
                     if not ok:
-                        logger.critical(f'Failed to resolve output signal {signal_name} for function with name {fun_name}')
+                        self._logger.critical(f'Failed to resolve output signal {signal_name} for function with name {fun_name}')
                         break
             if not ok:
                 break
@@ -845,13 +841,13 @@ class RealTimeApplication(ReferenceContainer):
     def _resolve_signal(self, signal_name, fun_name, fun_signal_def, signal_direction):
         ok = 'DataSource' in fun_signal_def
         if not ok:
-            logger.critical(f'Signal with name {signal_name} does not have a DataSource defined')
+            self._logger.critical(f'Signal with name {signal_name} does not have a DataSource defined')
         if ok:
             data_source_name = fun_signal_def['DataSource']
             data_source = self._data_sources.find(data_source_name)
             ok = data_source is not None
             if not ok:
-                logger.critical(f'The DataSource {data_source_name} for signal with name {signal_name} does not exist')
+                self._logger.critical(f'The DataSource {data_source_name} for signal with name {signal_name} does not exist')
         if ok:
             properties = {'Type': None, 'NumberOfElements' : 1}
             qualified_name = signal_name
@@ -867,7 +863,7 @@ class RealTimeApplication(ReferenceContainer):
                         if prop_name in fun_signal_def:
                             data_source.signals_def[qualified_name][prop_name] = fun_signal_def[prop_name]
                 else:
-                    logger.critical(f'Trying to add {qualified_name} to DataSource {data_source_name} which is Locked')
+                    self._logger.critical(f'Trying to add {qualified_name} to DataSource {data_source_name} which is Locked')
             if ok:
                 data_source_signal_def = data_source.signals_def[qualified_name]
             if ok:
@@ -889,14 +885,14 @@ class RealTimeApplication(ReferenceContainer):
                         else:
                             ok = fun_signal_def[prop_name] == data_source_signal_def[prop_name]
                             if not ok:
-                                logger.critical(f'For signal with name {signal_name} the property {prop_name} has different values in the Function ({prop_name} = {fun_signal_def[prop_name]}) and in the DataSource ({prop_name} = {data_source_signal_def[prop_name]})')
+                                self._logger.critical(f'For signal with name {signal_name} the property {prop_name} has different values in the Function ({prop_name} = {fun_signal_def[prop_name]}) and in the DataSource ({prop_name} = {data_source_signal_def[prop_name]})')
                     else:
                         if prop_default is not None:
                             ok = True
                             fun_signal_def[prop_name] = prop_default 
                             data_source_signal_def[prop_name] = prop_default 
                         else:
-                            logger.critical(f'For signal with name {signal_name} the property {prop_name} shall be defined either in the Function or in the DataSource')
+                            self._logger.critical(f'For signal with name {signal_name} the property {prop_name} shall be defined either in the Function or in the DataSource')
 
                     if not ok:
                         break
@@ -905,7 +901,7 @@ class RealTimeApplication(ReferenceContainer):
                 for synch_prop in synch_properties:
                     if synch_prop in fun_signal_def:
                         data_source_signal_def[synch_prop] = fun_signal_def[synch_prop]
-                        logger.debug(f'Setting {synch_prop} for signal {signal_name} from function {fun_name} in data source {data_source_name}')
+                        self._logger.debug(f'Setting {synch_prop} for signal {signal_name} from function {fun_name} in data source {data_source_name}')
             if ok:
                 if 'Consumers' not in data_source_signal_def:
                     data_source_signal_def['Consumers'] = []
@@ -936,13 +932,13 @@ class RealTimeApplication(ReferenceContainer):
                 if ok:
                     data_source = signal_def['DataSource']
                 else:
-                    logger.critical(f'DataSource not defined for signal {signal_name} in {obj_name}')
+                    self._logger.critical(f'DataSource not defined for signal {signal_name} in {obj_name}')
             if ok:
                 type_defined = 'Type' in signal_def
                 if type_defined:
                     signal_type = signal_def['Type']
                 if type_defined and l1portability.is_type_structured(signal_type):
-                    #logger.debug(f'Signal type {signal_type} is structured')
+                    #self._logger.debug(f'Signal type {signal_type} is structured')
                     ok = signal_type in ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER
                     if ok:
                         for i, signal_member_name in enumerate(ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER[signal_type]):
@@ -956,12 +952,12 @@ class RealTimeApplication(ReferenceContainer):
                             if not is_data_source:
                                 signals_to_add[qualified_name]['DataSource'] = data_source
                     else:
-                        logger.critical(f'Signal with type {signal_type} is not registered')
+                        self._logger.critical(f'Signal with type {signal_type} is not registered')
                         break
                 else:
                     signals_to_add[signal_name] = signal_def
             else:
-                logger.critical(f'Type not defined for signal {signal_name} in {obj_name}')
+                self._logger.critical(f'Type not defined for signal {signal_name} in {obj_name}')
                 ok = False
                 break
         if ok:
@@ -974,7 +970,7 @@ class RealTimeApplication(ReferenceContainer):
         for data_source in self._data_sources:
             (ok, brokers) = data_source.get_input_brokers(self)
             if not ok:
-                logger.critical(f'Failed to get input brokers for {data_source.name}')
+                self._logger.critical(f'Failed to get input brokers for {data_source.name}')
             if ok:
                 for fun_name in brokers:
                     if fun_name in self._input_brokers:
@@ -984,7 +980,7 @@ class RealTimeApplication(ReferenceContainer):
             if ok:
                 (ok, brokers) = data_source.get_output_brokers(self)
                 if not ok:
-                    logger.critical(f'Failed to get output brokers for {data_source.name}')
+                    self._logger.critical(f'Failed to get output brokers for {data_source.name}')
             if ok:
                 for fun_name in brokers:
                     if fun_name in self._output_brokers:
@@ -1000,7 +996,7 @@ class RealTimeApplication(ReferenceContainer):
         for fun in self._functions:
             ok = fun.setup()
             if not ok:
-                logger.critical(f'Failed to setup Function: {fun.name}')
+                self._logger.critical(f'Failed to setup Function: {fun.name}')
                 break
         return ok
 
@@ -1009,7 +1005,7 @@ class RealTimeApplication(ReferenceContainer):
         for data_source in self._data_sources:
             ok = data_source.setup()
             if not ok:
-                logger.critical(f'Failed to setup DataSource: {data_source.name}')
+                self._logger.critical(f'Failed to setup DataSource: {data_source.name}')
                 break
         return ok
  

@@ -23,12 +23,7 @@ import logging
 import time
 
 from marte2py.core.l5gams import DataSource, SignalDirection
-from marte2py.core.l5gams import MemoryMapInputBroker, MemoryMapSynchronisedInputBroker, MemoryMapOutputBroker, MemoryMapSynchronisedOutputBroker
-
-###
-# Globals
-###
-logger = logging.getLogger(__name__)
+from marte2py.core.l5gams import MemoryMapInputBroker, MemoryMapSynchronisedInputBroker
 
 class LinuxTimer(DataSource):
 
@@ -47,9 +42,9 @@ class LinuxTimer(DataSource):
                 sleep_natures = ['Busy', 'SemiBusy', 'Default']
                 ok = self._sleep_nature in sleep_natures
                 if ok:
-                    logger.info(f'The selected SleepNature is {self._sleep_nature}')
+                    self._logger.info(f'The selected SleepNature is {self._sleep_nature}')
                 else:
-                    logger.critical(f'The SleepNature {self._sleep_nature} is not supported. The supported SleepNature types are {sleep_natures}')
+                    self._logger.critical(f'The SleepNature {self._sleep_nature} is not supported. The supported SleepNature types are {sleep_natures}')
             return ok
 
     def get_broker_class(self, signal_name, signal_direction):
@@ -68,7 +63,7 @@ class LinuxTimer(DataSource):
     def setup(self):
         ok = len(self._signals_def) >= 2 and len(self._signals_def) <= 5
         if not ok:
-            logger.critical(f'The number of input signals shall be between 2 and 5')
+            self._logger.critical(f'The number of input signals shall be between 2 and 5')
         if ok:
             expected_types = ['int32', 'int32', 'int64', 'int64', 'int64']
             for idx, signal_name in enumerate(self._signals_def):
@@ -76,7 +71,7 @@ class LinuxTimer(DataSource):
                 signal_def_type = signal_def['Type']
                 ok = expected_types[idx] in signal_def_type
                 if not ok:
-                    logger.critical(f'The signal {signal_name} shall be a signed or unsigned {expected_types[idx]} and instead is {signal_def_type}')
+                    self._logger.critical(f'The signal {signal_name} shall be a signed or unsigned {expected_types[idx]} and instead is {signal_def_type}')
 
         return ok
 

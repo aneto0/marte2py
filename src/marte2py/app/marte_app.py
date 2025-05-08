@@ -42,35 +42,12 @@ logger = logging.getLogger(__name__)
 console_handler = logging.StreamHandler()
 
 # Create formatters and add it to handlers
-console_handler_format = logging.Formatter('%(asctime)s - %(filename)s:%(lineno)d - %(levelname)s - %(message)s')
+console_handler_format = logging.Formatter('%(asctime)s - [%(name)s] - %(filename)s:%(lineno)d - %(levelname)s - %(message)s')
 console_handler.setFormatter(console_handler_format)
 
 # Add handlers to the logger
 root_logger = logging.getLogger()
 root_logger.addHandler(console_handler)
-
-"""
-DEFAULT_CLASS_REGISTER = {
-    'IOGAM': IOGAM,
-    'FlattenedStructIOGAM': FlattenedStructIOGAM,
-    'IntrospectionStructure': IntrospectionStructure,
-    'ReferenceContainer': ReferenceContainer,
-    'RealTimeApplication': RealTimeApplication,
-    'RealTimeState': RealTimeState,
-    'RealTimeThread': RealTimeThread,
-    'GAMScheduler': GAMScheduler,
-    'TimingDataSource': TimingDataSource,
-    'GAMDataSource': GAMDataSource,
-    'LinuxTimer': LinuxTimer,
-    'LoggerDataSource': LoggerDataSource,
-    'UDP::UDPReceiver': UDPReceiver,
-    'EPICSPVADataSource::EPICSPVAInput': EPICSPVAInput,
-    'EPICSPVADataSource::EPICSPVAOutput': EPICSPVAOutput,
-    'EPICSCA::EPICSCAOutput': EPICSCAOutput
-}
-"""
-
-
 
 if __name__ == '__main__':
 
@@ -124,6 +101,7 @@ if __name__ == '__main__':
         except KeyboardInterrupt:
             ok = rt_app.stop()
 
+    ord.destroy()
     ret = 0
     if not ok:
         ret = 1

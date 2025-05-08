@@ -25,11 +25,6 @@ import time
 from marte2py.core.l5gams import DataSource, SignalDirection
 from marte2py.core.l5gams import MemoryMapInputBroker, MemoryMapSynchronisedInputBroker, MemoryMapOutputBroker, MemoryMapSynchronisedOutputBroker
 
-###
-# Globals
-###
-logger = logging.getLogger(__name__)
-
 class LoggerDataSource(DataSource):
 
     def __init__(self, name):
@@ -52,7 +47,7 @@ class LoggerDataSource(DataSource):
     def synchronise(self):
         for signal_name in self._signal_to_print_names:
             signal_value = self._signals_def[signal_name]['Value']
-            logger.info(f'{signal_name} = {signal_value}')
+            self._logger.info(f'{signal_name} = {signal_value}')
         return True
 
 
