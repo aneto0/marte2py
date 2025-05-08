@@ -26,6 +26,7 @@ import sys
 import time
 
 from marte2py.core.l2objects import ObjectRegistryDatabase
+from marte2py.core.l4configuration import StandardParser
 from marte2py.core.l5gams import RealTimeApplication
 
 #These imports are needed to force class registration 
@@ -55,6 +56,7 @@ if __name__ == '__main__':
     logOptions = ['CRITICAL', 'ERROR', 'WARNING', 'INFO', 'DEBUG']
     parser.add_argument('-l', '--loglevel', type=str, help='Log level, one of: CRITICAL, ERROR, WARNING, INFO, DEBUG', default='INFO', choices=logOptions)
     parser.add_argument('-f', '--marte_config_file', type=str, help='MARTe configuration file.', required=True)
+    parser.add_argument('-p', '--marte_parser', type=str, help='MARTe parser to be used (json or cdb).', default='cdb')
     parser.add_argument('-a', '--marte_rt_app_name', type=str, help='MARTe RealTimeApplication name.', default='ProxyApp')
     parser.add_argument('-s', '--marte_rt_app_first_state', type=str, help='MARTe RealTimeApplication default state.', default='Idle')
 
@@ -68,11 +70,21 @@ if __name__ == '__main__':
     ok = True
     try:
         with open(args.marte_config_file, 'r') as f:
-            marte_app_config = json.load(f)
+            if args.marte_parser == 'json':
+                marte_app_config = json.load(f)
+            elif args.marte_parser == 'cdb':
+                sp = StandardParser()
+                marte_app_config = sp.parse_file(f)
+            else:
+                logger.critical(f'Unsupported parser {args.marte_parser}')
+        ok = len(marte_app_config) > 0
+        if not ok:
+            logger.critical(f'Failed to load configuration from {args.marte_config_file}.')
     except Exception as e:
-        logger.critical(f'Failed to load json from {args.marte_config_file}. Error: {e}')
+        logger.critical(f'Failed to load configuration from {args.marte_config_file}. Error: {e}')
         ok = False
 
+    ord = None
     if ok:
         ord = ObjectRegistryDatabase()
         ok = ord.initialise(marte_app_config)
@@ -101,7 +113,8 @@ if __name__ == '__main__':
         except KeyboardInterrupt:
             ok = rt_app.stop()
 
-    ord.destroy()
+    if ord is not None:
+        ord.destroy()
     ret = 0
     if not ok:
         ret = 1

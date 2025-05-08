@@ -77,7 +77,7 @@ class UDPReceiver(DataSource):
 
     def destroy(self):
         if self._running:
-            self._udp_packet_sizeself._logger.info(f'Closing port {self._port}')
+            self._logger.info(f'Closing port {self._port}')
             self._running = False
             self._thread.join()
             self._sel.close()
