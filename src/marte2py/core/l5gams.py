@@ -108,6 +108,7 @@ class IOGAM(GAM):
             ok = input_size == output_size
             if not ok:
                 self._logger.critical(f'For function {self.name} the signals input size ({input_size}) does not match the output size ({output_size})')
+
         return ok
     
     def execute(self):
@@ -133,12 +134,14 @@ class IOGAM(GAM):
                 unpacked_output_data_idx += len(output_signal_value)
             else:
                 output_signal_def['Value'] = unpacked_output_data[unpacked_output_data_idx:unpacked_output_data_idx + 1][0]
+
                 unpacked_output_data_idx += 1
             
         return True
     
     def _resolve_struct_format(self, signals_def):
         ret = '<'
+        ok = True
         for signal_name in signals_def:
             signal_def = signals_def[signal_name]
             signal_type = signal_def['Type']
@@ -938,13 +941,19 @@ class RealTimeApplication(ReferenceContainer):
                 if type_defined:
                     signal_type = signal_def['Type']
                 if type_defined and l1portability.is_type_structured(signal_type):
+                    alias = None
+                    if 'Alias' in signal_def:
+                        alias = signal_def['Alias']
                     #self._logger.debug(f'Signal type {signal_type} is structured')
                     ok = signal_type in ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER
                     if ok:
                         for i, signal_member_name in enumerate(ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER[signal_type]):
                             signal_member_type_i = ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER[signal_type][signal_member_name]['type']
                             signal_member_n_els_i = ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER[signal_type][signal_member_name]['n_elements']
-                            qualified_name = f'{signal_name}.{signal_member_name}'
+                            if alias is None or is_data_source: 
+                                qualified_name = f'{signal_name}.{signal_member_name}'
+                            else:
+                                qualified_name = f'{alias}.{signal_member_name}'
                             signals_to_add[qualified_name] = {
                                 'Type': signal_member_type_i,
                                 'NumberOfElements': signal_member_n_els_i

@@ -30,27 +30,102 @@ from marte2py.core import l1portability
 from marte2py.core.l5gams import DataSource, SignalDirection
 from marte2py.core.l5gams import MemoryMapInputBroker, MemoryMapSynchronisedInputBroker
 
+class UDPListenerSingleThread:
+
+    single_instance = None
+
+    def __init__(self):
+        if UDPListenerSingleThread.single_instance is None:
+            self._logger = logging.getLogger(f'{self.__class__.__name__}') 
+            self._callback_thread = None
+            self._callback_thread_running = False
+            self._callback_thread_lock = threading.Lock()
+            self._socket_selector = selectors.DefaultSelector()
+            self._socket_data = {}
+            self._socket_packet_size = {}
+
+    def instance():
+        if UDPListenerSingleThread.single_instance is None:
+            UDPListenerSingleThread.single_instance = UDPListenerSingleThread()
+        return UDPListenerSingleThread.single_instance
+
+    @property
+    def callback_thread_lock(self):
+        return self._callback_thread_lock
+    
+    @property
+    def socket_data(self):
+        return self._socket_data
+
+    def register(self, port, packet_size):
+        ok = True
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.bind(('0.0.0.0', port))
+            sock.setblocking(False)
+            self._socket_selector.register(sock, selectors.EVENT_READ, data=None)
+            self._socket_data[port] = []
+            self._socket_packet_size[port] = packet_size
+            self._logger.info(f'Going to listen on port {port}')
+        except Exception as e:
+            self._logger.critical(f'Failed to listen on port {port}. Err: {e}')
+            ok = False 
+        return ok
+
+    def start(self):
+        if self._callback_thread is None:
+            self._callback_thread_running = True
+            self._callback_thread = threading.Thread(target=self._listen, daemon=True)
+            self._callback_thread.start()
+
+    def stop(self):
+        if self._callback_thread is not None:
+            self._callback_thread_running = False
+            self._callback_thread.join()
+            self._socket_selector.close()
+
+    def is_running(self):
+        return self._callback_thread_running
+
+    def _listen(self):
+        n_errs = 0
+        max_errs = 10
+        sel_timeout_time = 0.5
+        while self._callback_thread_running:
+            events = self._socket_selector.select(timeout = sel_timeout_time)
+            for key, ev in events:
+                try:
+                    sock = key.fileobj
+                    sock_port = sock.getsockname()[1]
+                    data, addr = sock.recvfrom(self._socket_packet_size[sock_port])
+                    n_errs = 0
+                    with self.callback_thread_lock:
+                        #self._read_buffer_mem = data[:]
+                        self.socket_data[sock_port] = data[:]
+                except Exception as e:
+                    self._logger.critical(f'Failed to listen: {e}')
+                    n_errs += 1
+                    if n_errs > max_errs:
+                        self._logger.critical(f'Failed to listen for more than {max_errs} times. Going to retry in 10 seconds')
+                        time.sleep(10)
+
+
 class UDPReceiver(DataSource):
 
     def __init__(self, name):
         super().__init__(name)
         self._port = 0
-        self._running = False
         self._synch_broker_set = False
         self._synch_data_source = False
-        self._lock = threading.Lock()
-        self._read_buffer_mem = []
-        self._thread = None
         self._udp_struct_format = None
         self._udp_packet_size = 0
+        self._udp_listener = UDPListenerSingleThread.instance()
 
     def initialise(self, cfg_data):
         ok = super().initialise(cfg_data)
         if ok:
             (ok, self._port) = self.read_parameter(cfg_data, 'Port', required=True)
-        if ok:
-            self._thread = threading.Thread(target=self._listen, daemon=True)
-            self._thread.start()
+    
         return ok
 
     def get_broker_class(self, signal_name, signal_direction):
@@ -73,18 +148,25 @@ class UDPReceiver(DataSource):
         if ok:
             self._udp_packet_size = struct.calcsize(self._udp_struct_format)
             self._logger.debug(f'The expected UDP packet size is {self._udp_packet_size}')
+        if ok:
+            ok = self._udp_listener.register(self._port, self._udp_packet_size)
+        if ok:
+            if not self._udp_listener.is_running():
+                self._udp_listener.start()
         return ok
 
     def destroy(self):
-        if self._running:
-            self._logger.info(f'Closing port {self._port}')
-            self._running = False
-            self._thread.join()
-            self._sel.close()
+        self._udp_listener.stop()
 
     def synchronise(self):
-        with self._lock:
-            unpacked_data = list(struct.unpack(self._udp_struct_format, self._read_buffer_mem))
+
+        read_buffer_mem = []
+        with self._udp_listener.callback_thread_lock:
+            read_buffer_mem = self._udp_listener.socket_data[self._port][:]
+            self._udp_listener.socket_data[self._port] = []
+
+        if len(read_buffer_mem) > 0:
+            unpacked_data = list(struct.unpack(self._udp_struct_format, bytes(read_buffer_mem)))
             unpacked_data_idx = 0
 
             for signal_name in self._signals_def:
@@ -97,51 +179,25 @@ class UDPReceiver(DataSource):
                 else:
                     signal_def['Value'] = unpacked_data[unpacked_data_idx:unpacked_data_idx + 1][0]
                     unpacked_data_idx += 1
- 
+
         return True
     
     def _resolve_struct_format(self):
-        ret = '!'
+        ret = '<'
         for signal_name in self._signals_def:
             signal_def = self._signals_def[signal_name]
             signal_type = signal_def['Type']
             signal_n_elements = signal_def['NumberOfElements']
             ok = signal_type in l1portability.MARTE2_TYPE_TO_STRUCT
             if ok:
+                signal_struct_t = ''
                 if signal_n_elements > 1:
-                    ret += f'{signal_n_elements}'
-                ret += l1portability.MARTE2_TYPE_TO_STRUCT[signal_type]
+                    signal_struct_t += f'{signal_n_elements}'
+                signal_struct_t += l1portability.MARTE2_TYPE_TO_STRUCT[signal_type]
+                ret += signal_struct_t
             else:
                 self._logger.critical(f'For signal with name {signal_name}, MARTe2 type {signal_type} is not supported.')
                 break
         return (ok, ret)
     
-    def _listen(self):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.bind(('0.0.0.0', self._port))
-        sock.setblocking(False)
-        self._sel = selectors.DefaultSelector()
-        self._sel.register(sock, selectors.EVENT_READ, data=None)
 
-        self._logger.info(f'Going to listen on port {self._port}')
-        self._running = True
-
-        n_errs = 0
-        max_errs = 10
-        sel_timeout_time = 0.1
-        while self._running:
-            events = self._sel.select(timeout = sel_timeout_time)
-            for key, _ in events:
-                try:
-                    data, addr = key.fileobj.recvfrom(self._udp_packet_size)
-                    n_errs = 0
-                    with self._lock:
-                        self._read_buffer_mem = bytes(data[:])
-                except Exception as e:
-                    self._logger.critical(f'Failed to listen for port {self._port}: {e}')
-                    n_errs += 1
-                    if n_errs > max_errs:
-                        self._logger.critical(f'Failed to listen for more than {max_errs} times on port {self._port}. Going to retry in 10 seconds')
-                        time.sleep(10)
-
- 

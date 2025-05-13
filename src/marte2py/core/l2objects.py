@@ -189,17 +189,20 @@ class IntrospectionStructure(MARTeObject):
                             self._logger.critical(f'{member_type} not available in the FLATTENED_TYPES_REGISTER')
                         if ok: 
                             registered_type = ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER[member_type]
-                            for registered_type_member_name in registered_type:
-                                full_member_type = registered_type[registered_type_member_name]['type']
-                                full_member_n_elements = registered_type[registered_type_member_name]['n_elements']
-                                if n_elements > 1:
-                                    for n in range(n_elements):
+                            if n_elements > 1:
+                                for n in range(n_elements):
+                                    for registered_type_member_name in registered_type:
+                                        full_member_type = registered_type[registered_type_member_name]['type']
+                                        full_member_n_elements = registered_type[registered_type_member_name]['n_elements']
                                         full_member_name = f'{member_name}[{n}].{registered_type_member_name}'
                                         ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER[type_name][full_member_name] = {
                                             'type': full_member_type,
                                             'n_elements': full_member_n_elements,
                                         }
-                                else:
+                            else:
+                                for registered_type_member_name in registered_type:
+                                    full_member_type = registered_type[registered_type_member_name]['type']
+                                    full_member_n_elements = registered_type[registered_type_member_name]['n_elements']
                                     full_member_name = f'{member_name}.{registered_type_member_name}'
                                     ObjectRegistryDatabase.FLATTENED_TYPES_REGISTER[type_name][full_member_name] = {
                                         'type': full_member_type,
