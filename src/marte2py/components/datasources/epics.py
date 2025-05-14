@@ -119,7 +119,6 @@ class EPICSPVAInput(EPICSPVACommon):
     def __init__(self, name):
         super().__init__(name)
 
-"""
     def get_broker_class(self, signal_name, signal_direction):
         ret = None
         if signal_direction == SignalDirection.INPUT:
@@ -140,25 +139,35 @@ class EPICSPVAInput(EPICSPVACommon):
                     c = pvaccess.Channel(channel_name)
                     v = c.get()
                     channel_values = json.loads(v.toJSON(True))
-                    self._get_channel_values(channel_values['value'], all_channels_values)
+                    self._get_channel_values(channel_values, all_channels_values)
                 except Exception as e:
                     self._logger.critical(f'Failed to load value from {channel_name}: {e}')
                     ok = False
                     break
             if ok:
-                for idx, signal_name in enumerate(self._signals_def):
-                    channel_value = all_channels_values[idx]
-                    self._signals_def[signal_name] = channel_value
+                ok = len(all_channels_values) == len(self._signals_def)
+                if ok:
+                    for idx, signal_name in enumerate(self._signals_def):
+                        channel_value = all_channels_values[idx]
+                        self._signals_def[signal_name] = channel_value
+                else:
+                    self._logger.critical(f'Found {len(self._signals_def)} signals while read only {len(all_channels_values)} values from PVA')
+
         return ok
 
     def _get_channel_values(self, pva_channel_values, ret):
         for member_name in pva_channel_values:
             pva_channel_value = pva_channel_values[member_name]
-            if isinstance(dict, pva_channel_value):
+            if isinstance(pva_channel_value, dict):
                 self._get_channel_values(pva_channel_value, ret)
+            elif isinstance(pva_channel_value, list):
+                if isinstance(pva_channel_value[0], dict):
+                    for pva_channel_value_i in pva_channel_value:
+                        self._get_channel_values(pva_channel_value_i, ret)
+                else:
+                    ret.append(pva_channel_value)
             else:
                 ret.append(pva_channel_value)
-"""
 
 class EPICSPVAOutput(EPICSPVACommon):
 
