@@ -49,13 +49,17 @@ class EPICSCAOutput(DataSource):
 
     def __init__(self, name):
         super().__init__(name)
-        self._pv_connect_timeout = 0.2
+        self._pv_connect_timeout = 1.0
         self._banned_pvs = {}
         self._ban_period = 600
         self._synch_broker_set = False
+        self._context_set = False
+        self._ignored_pv_names = []
 
     def initialise(self, cfg_data):
         ok = super().initialise(cfg_data)
+        if 'IgnorePVNames' in cfg_data:
+            self._ignored_pv_names = cfg_data['IgnorePVNames']
         return ok
     
     def setup(self):
@@ -63,9 +67,26 @@ class EPICSCAOutput(DataSource):
         if CAACCESS_SUPPORTED:
             for signal_name in self._signals_def:
                 signal_cfg = self._signals_def[signal_name]
-                ok = 'PVName'in signal_cfg
-                if not ok:
-                    self._logger.critical(f'The PVName shall be defined for signal with name {signal_name}')
+                ok = 'PVName' in signal_cfg
+                if ok:
+                    pv_name = signal_cfg['PVName']
+                    ignore_pv = False
+                    for ignore_pv_name in self._ignored_pv_names:
+                        ignore_pv = ignore_pv_name in pv_name
+                        if ignore_pv:
+                            break
+                    if not ignore_pv:
+                        pv = epics.PV(pv_name) 
+                        #if not pv.connected:
+                            #pv.connection_timeout = self._pv_connect_timeout
+                            #if not pv.connect():
+                                #self._logger.critical(f'Failed to connect to PV {pv} for signal with name {signal_name}. Will retry at execution time.')
+                    else:
+                        self._logger.warning(f'The PVName {pv_name} was forced to be ignored for signal with name {signal_name}')
+                        pv = None
+                    signal_cfg['pv'] = pv
+                else:
+                    self._logger.critical(f'The PVName is not defined for signal with name {signal_name}')
                     break
         return ok
 
@@ -83,12 +104,16 @@ class EPICSCAOutput(DataSource):
         ok = True
         if CAACCESS_SUPPORTED:
             #if not self._context_set:
-                #ca.use_initial_context()
-                #self._context_set = True
+            #    ca.use_initial_context()
+            #    self._context_set = True
 
             for signal_name in self._signals_def:
                 signal_cfg = self._signals_def[signal_name]
+                pv = self._signals_def[signal_name]['pv']
+                if pv is None:
+                    continue
                 pv_name = signal_cfg['PVName']
+                #pv = epics.PV(pv_name) 
                 if pv_name in self._banned_pvs:
                     last_ban_time = self._banned_pvs[pv_name]
                     delta_time = time.time() - last_ban_time
@@ -96,14 +121,14 @@ class EPICSCAOutput(DataSource):
                         del(self._banned_pvs[pv_name])
 
                 if pv_name not in self._banned_pvs:
-                    pv = epics.PV(pv_name) 
                     value = self._signals_def[signal_name]['Value']
                     try:
                         if not pv.connected:
                             pv.connection_timeout = self._pv_connect_timeout
-                            if not pv.connect():
+                            time.sleep(0.01) #Loading too many PVs too fast was leading to connection issues. Breath
+                            if not pv.reconnect():
                                 self._logger.critical(f'Failed to connect to PV {pv} for signal with name {signal_name}. No more attempts will be perfomed for the next {self._ban_period} seconds')
-                            self._banned_pvs[pv_name] = time.time()
+                                self._banned_pvs[pv_name] = time.time()
                         if pv.connected:
                             pv.put(value)
                         #ret = epics.caput(pv_name, value, wait=False, timeout=0.2)
