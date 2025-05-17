@@ -19,7 +19,11 @@ __date__ = '05/05/2025'
 ###
 # Imports
 ###
+import copy
 import json
+import logging
+import time
+import threading
 from marte2py.core.l5gams import DataSource, SignalDirection
 from marte2py.core.l5gams import MemoryMapOutputBroker, MemoryMapSynchronisedOutputBroker
 from marte2py.core.l5gams import MemoryMapInputBroker, MemoryMapSynchronisedInputBroker
@@ -28,17 +32,91 @@ try:
     import pvaccess
     PVACCESS_SUPPORTED = True
 except Exception as e:
-    import logging
     logger = logging.getLogger(__name__)
     logger.critical(f'pvaccess it not available on this platform the PVADataSources will not work - {e}')
     PVACCESS_SUPPORTED = False
+
+try:
+    import epics 
+    from epics import ca
+    CAACCESS_SUPPORTED = True
+except Exception as e:
+    logger = logging.getLogger(__name__)
+    logger.critical(f'epics ca it not available on this platform the EPICSCA DataSources will not work - {e}')
+    CAACCESS_SUPPORTED = False
 
 class EPICSCAOutput(DataSource):
 
     def __init__(self, name):
         super().__init__(name)
+        self._pv_connect_timeout = 0.2
+        self._banned_pvs = {}
+        self._ban_period = 600
+        self._synch_broker_set = False
+
+    def initialise(self, cfg_data):
+        ok = super().initialise(cfg_data)
+        return ok
+    
+    def setup(self):
+        ok = True
+        if CAACCESS_SUPPORTED:
+            for signal_name in self._signals_def:
+                signal_cfg = self._signals_def[signal_name]
+                ok = 'PVName'in signal_cfg
+                if not ok:
+                    self._logger.critical(f'The PVName shall be defined for signal with name {signal_name}')
+                    break
+        return ok
+
+    def get_broker_class(self, signal_name, signal_direction):
+        ret = None
+        if signal_direction == SignalDirection.OUTPUT:
+            if not self._synch_broker_set:
+                ret = MemoryMapSynchronisedOutputBroker
+                self._synch_broker_set = True
+            else:
+                ret = MemoryMapOutputBroker
+        return ret
+ 
+    def synchronise(self):
+        ok = True
+        if CAACCESS_SUPPORTED:
+            #if not self._context_set:
+                #ca.use_initial_context()
+                #self._context_set = True
+
+            for signal_name in self._signals_def:
+                signal_cfg = self._signals_def[signal_name]
+                pv_name = signal_cfg['PVName']
+                if pv_name in self._banned_pvs:
+                    last_ban_time = self._banned_pvs[pv_name]
+                    delta_time = time.time() - last_ban_time
+                    if delta_time > self._ban_period:
+                        del(self._banned_pvs[pv_name])
+
+                if pv_name not in self._banned_pvs:
+                    pv = epics.PV(pv_name) 
+                    value = self._signals_def[signal_name]['Value']
+                    try:
+                        if not pv.connected:
+                            pv.connection_timeout = self._pv_connect_timeout
+                            if not pv.connect():
+                                self._logger.critical(f'Failed to connect to PV {pv} for signal with name {signal_name}. No more attempts will be perfomed for the next {self._ban_period} seconds')
+                            self._banned_pvs[pv_name] = time.time()
+                        if pv.connected:
+                            pv.put(value)
+                        #ret = epics.caput(pv_name, value, wait=False, timeout=0.2)
+                        #if ret is None:
+                        #    self._logger.critical(f'Failed to connect to PV {pv_name} for signal with name {signal_name}. No more attempts will be perfomed for the next {self._ban_period} seconds')
+                        #    self._banned_pvs[pv_name] = time.time()
+                    except Exception as e:
+                        self._logger.critical(f'Failed to write value: {value} to PV {pv_name} for signal with name {signal_name}. Exception: {e}. No more attempts will be perfomed for the next {self._ban_period} seconds')
+                        self._banned_pvs[pv_name] = time.time()
 
 
+        return ok
+ 
 class EPICSPVACommon(DataSource):
     
     def __init__(self, name):
@@ -115,7 +193,7 @@ class EPICSPVACommon(DataSource):
 
 
 class EPICSPVAInput(EPICSPVACommon):
-
+    
     def __init__(self, name):
         super().__init__(name)
 
@@ -128,6 +206,11 @@ class EPICSPVAInput(EPICSPVACommon):
             else:
                 ret = MemoryMapInputBroker
         return ret
+
+    def setup(self):
+        ok = super().setup()
+        return ok
+
 
     def synchronise(self):
         ok = True
@@ -152,10 +235,10 @@ class EPICSPVAInput(EPICSPVACommon):
                         self._signals_def[signal_name] = channel_value
                 else:
                     self._logger.critical(f'Found {len(self._signals_def)} signals while read only {len(all_channels_values)} values from PVA')
-
         return ok
 
     def _get_channel_values(self, pva_channel_values, ret):
+        ok = True
         for member_name in pva_channel_values:
             pva_channel_value = pva_channel_values[member_name]
             if isinstance(pva_channel_value, dict):
@@ -169,8 +252,10 @@ class EPICSPVAInput(EPICSPVACommon):
             else:
                 ret.append(pva_channel_value)
 
-class EPICSPVAOutput(EPICSPVACommon):
+        return ok
 
+class EPICSPVAOutput(EPICSPVACommon):
+    
     def __init__(self, name):
         super().__init__(name)
 
@@ -184,6 +269,10 @@ class EPICSPVAOutput(EPICSPVACommon):
                 ret = MemoryMapOutputBroker
         return ret
  
+    def setup(self):
+        ok = super().setup()
+        return ok
+
     def synchronise(self):
         ok = True
         if PVACCESS_SUPPORTED:
@@ -200,7 +289,6 @@ class EPICSPVAOutput(EPICSPVACommon):
                     c.parsePut([val_json], 'value', True)
                 except Exception as e:
                     self._logger.critical(f'Failed to write value for {channel_name}: {e}')
-                    ok = False
                     break
-
         return ok
+

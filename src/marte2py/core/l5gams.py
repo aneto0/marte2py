@@ -467,6 +467,12 @@ class DataSource(ReferenceContainer):
     
     def synchronise(self):
         return True
+
+    def prepare_next_state(self, next_state):
+        return True
+    
+    def stop(self):
+        return True
     
     def setup(self):
         return True
@@ -727,7 +733,14 @@ class RealTimeApplication(ReferenceContainer):
         return ok
 
     def prepare_next_state(self, next_state):
-        ok = self._scheduler.prepare_next_state(self._current_state, next_state)
+        ok = True
+        for data_source in self._data_sources:
+            ok = data_source.prepare_next_state(next_state)
+            if not ok:
+                self._logger.critical(f'Failed to prepare_next_state for DataSource: {data_source.name}')
+                break
+        if ok:
+            ok = self._scheduler.prepare_next_state(self._current_state, next_state)
         if ok:
             self._current_state = next_state
         return ok
@@ -737,6 +750,9 @@ class RealTimeApplication(ReferenceContainer):
         return ok
     
     def stop(self):
+        for data_source in self._data_sources:
+            if not data_source.stop():
+                self._logger.critical(f'Failed to stop DataSource: {data_source.name}')
         ok = self._scheduler.stop()
         return ok
     
