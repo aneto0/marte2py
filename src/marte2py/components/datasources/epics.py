@@ -58,9 +58,10 @@ class EPICSCAOutput(DataSource):
         self._synch_broker_set = False
         self._context_set = False
         self._ignored_pv_names = []
-        self._max_workers = 8
+        self._max_workers = 1 #It is implemented for max_workers > 1, but the backend is core dumping with max_workers>2...
+        self._pv_names = []
         self._caput_executor = ThreadPoolExecutor(max_workers=self._max_workers)
-        self._caput_executor_status = None
+        self._caput_executor_status = [None] * self._max_workers
 
 
     def initialise(self, cfg_data):
@@ -85,9 +86,9 @@ class EPICSCAOutput(DataSource):
                             break
                     if ignore_pv:
                         ignored_signal_names.append(signal_name)
-                    else:
                         self._logger.warning(f'The PVName {pv_name} was forced to be ignored for signal with name {signal_name}')
-                        pv = None
+                    else:
+                        self._pv_names.append(pv_name)
                 else:
                     self._logger.critical(f'The PVName is not defined for signal with name {signal_name}')
                     break
@@ -107,9 +108,8 @@ class EPICSCAOutput(DataSource):
  
     def synchronise(self):
         ok = True
-        pv_names = []
-        pv_values = []
         if CAACCESS_SUPPORTED:
+            pv_values = []
             for signal_name in self._signals_def:
                 signal_cfg = self._signals_def[signal_name]
                 pv_name = signal_cfg['PVName']
@@ -120,14 +120,19 @@ class EPICSCAOutput(DataSource):
                         del(self._banned_pvs[pv_name])
 
                 if pv_name not in self._banned_pvs:
-                    pv_names.append(pv_name)
+                    #pv_names.append(pv_name)
                     pv_value = self._signals_def[signal_name]['Value']
                     pv_values.append(pv_value)
                     
 
-            if pv_names:
-                if self._caput_executor_status is None or self._caput_executor_status.done():
-                    self._caput_executor_status = self._caput_executor.submit(self._async_caput_many, pv_names, pv_values)
+            chunk_size = int(len(self._pv_names) / self._max_workers)
+            pv_names_i = [self._pv_names[i:i + chunk_size] for i in range(0, len(self._pv_names), chunk_size)]
+            pv_values_i = [pv_values[i:i + chunk_size] for i in range(0, len(pv_values), chunk_size)]
+
+            for f, caput_executor_status in enumerate(self._caput_executor_status):
+                if caput_executor_status is None or caput_executor_status.done():
+                    caput_executor_status_n = self._caput_executor.submit(self._async_caput_many, pv_names_i[f], pv_values_i[f])
+                    self._caput_executor_status[f] = caput_executor_status_n
 
         return ok
 
