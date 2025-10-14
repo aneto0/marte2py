@@ -171,29 +171,30 @@ class FlattenedStructIOGAM(IOGAM):
             ok = 'InputSignals' in cfg_data
             if not ok:
                 self._logger.critical('InputSignals shall be set')
-        if ok:
-            ok = len(cfg_data['InputSignals']) == 1
+
+        signal_names = list(cfg_data['InputSignals'].keys())
+        for signal_name in signal_names:
+            signal_dict = cfg_data['InputSignals'][signal_name]
+            data_source_name = None
+            if ok:
+                (ok, data_source_name) = self.read_parameter(signal_dict, 'DataSource', required=True)
+            signal_type = None
+            if ok:
+                (ok, signal_type) = self.read_parameter(signal_dict, 'Type', required=True)
+            signal_n_elements = 1
+            if ok:
+                (ok, signal_n_elements) = self.read_parameter(signal_dict, 'NumberOfElements', required=False, default_value=1)
+            if ok:
+                del(cfg_data['InputSignals'][signal_name])
+                ok = signal_type in ObjectRegistryDatabase.TYPE_REGISTER
+                if not ok:
+                    self._logger.critical(f'Could not find the structured signal type {signal_type}')
+            if ok:
+                struct_def = ObjectRegistryDatabase.TYPE_REGISTER[signal_type]
+                signal_path_tracker = [(signal_name, signal_n_elements, None)]
+                ok = self._traverse_struct_signal(struct_def, signal_path_tracker, cfg_data['InputSignals'], data_source_name)
             if not ok:
-                self._logger.critical('Exactly one signal shall be set')
-        data_source_name = None
-        if ok:
-            signal_name, signal_dict = next(iter(cfg_data['InputSignals'].items()))
-            (ok, data_source_name) = self.read_parameter(signal_dict, 'DataSource', required=True)
-        signal_type = None
-        if ok:
-            (ok, signal_type) = self.read_parameter(signal_dict, 'Type', required=True)
-        signal_n_elements = 1
-        if ok:
-            (ok, signal_n_elements) = self.read_parameter(signal_dict, 'NumberOfElements', required=False, default_value=1)
-        if ok:
-            del(cfg_data['InputSignals'][signal_name])
-            ok = signal_type in ObjectRegistryDatabase.TYPE_REGISTER
-            if not ok:
-                self._logger.critical(f'Could not find the structured signal type {signal_type}')
-        if ok:
-            struct_def = ObjectRegistryDatabase.TYPE_REGISTER[signal_type]
-            signal_path_tracker = [(signal_name, signal_n_elements, None)]
-            ok = self._traverse_struct_signal(struct_def, signal_path_tracker, cfg_data['InputSignals'], data_source_name)
+                break
         return ok
  
     def _traverse_struct_signal(self, struct_def, signal_path_tracker, gam_signal_dict, data_source_name):

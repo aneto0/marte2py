@@ -24,6 +24,9 @@ import json
 import logging
 import time
 import threading
+
+from concurrent.futures import ThreadPoolExecutor
+
 from marte2py.core.l5gams import DataSource, SignalDirection
 from marte2py.core.l5gams import MemoryMapOutputBroker, MemoryMapSynchronisedOutputBroker
 from marte2py.core.l5gams import MemoryMapInputBroker, MemoryMapSynchronisedInputBroker
@@ -55,6 +58,10 @@ class EPICSCAOutput(DataSource):
         self._synch_broker_set = False
         self._context_set = False
         self._ignored_pv_names = []
+        self._max_workers = 8
+        self._caput_executor = ThreadPoolExecutor(max_workers=self._max_workers)
+        self._caput_executor_status = None
+
 
     def initialise(self, cfg_data):
         ok = super().initialise(cfg_data)
@@ -65,6 +72,7 @@ class EPICSCAOutput(DataSource):
     def setup(self):
         ok = True
         if CAACCESS_SUPPORTED:
+            ignored_signal_names = []
             for signal_name in self._signals_def:
                 signal_cfg = self._signals_def[signal_name]
                 ok = 'PVName' in signal_cfg
@@ -75,19 +83,16 @@ class EPICSCAOutput(DataSource):
                         ignore_pv = ignore_pv_name in pv_name
                         if ignore_pv:
                             break
-                    if not ignore_pv:
-                        pv = epics.PV(pv_name) 
-                        #if not pv.connected:
-                            #pv.connection_timeout = self._pv_connect_timeout
-                            #if not pv.connect():
-                                #self._logger.critical(f'Failed to connect to PV {pv} for signal with name {signal_name}. Will retry at execution time.')
+                    if ignore_pv:
+                        ignored_signal_names.append(signal_name)
                     else:
                         self._logger.warning(f'The PVName {pv_name} was forced to be ignored for signal with name {signal_name}')
                         pv = None
-                    signal_cfg['pv'] = pv
                 else:
                     self._logger.critical(f'The PVName is not defined for signal with name {signal_name}')
                     break
+            for ignored_signal_name in ignored_signal_names:
+                del(self._signals_def[ignored_signal_name])
         return ok
 
     def get_broker_class(self, signal_name, signal_direction):
@@ -102,18 +107,12 @@ class EPICSCAOutput(DataSource):
  
     def synchronise(self):
         ok = True
+        pv_names = []
+        pv_values = []
         if CAACCESS_SUPPORTED:
-            #if not self._context_set:
-            #    ca.use_initial_context()
-            #    self._context_set = True
-
             for signal_name in self._signals_def:
                 signal_cfg = self._signals_def[signal_name]
-                pv = self._signals_def[signal_name]['pv']
-                if pv is None:
-                    continue
                 pv_name = signal_cfg['PVName']
-                #pv = epics.PV(pv_name) 
                 if pv_name in self._banned_pvs:
                     last_ban_time = self._banned_pvs[pv_name]
                     delta_time = time.time() - last_ban_time
@@ -121,26 +120,23 @@ class EPICSCAOutput(DataSource):
                         del(self._banned_pvs[pv_name])
 
                 if pv_name not in self._banned_pvs:
-                    value = self._signals_def[signal_name]['Value']
-                    try:
-                        if not pv.connected:
-                            pv.connection_timeout = self._pv_connect_timeout
-                            time.sleep(0.01) #Loading too many PVs too fast was leading to connection issues. Breath
-                            if not pv.reconnect():
-                                self._logger.critical(f'Failed to connect to PV {pv} for signal with name {signal_name}. No more attempts will be perfomed for the next {self._ban_period} seconds')
-                                self._banned_pvs[pv_name] = time.time()
-                        if pv.connected:
-                            pv.put(value)
-                        #ret = epics.caput(pv_name, value, wait=False, timeout=0.2)
-                        #if ret is None:
-                        #    self._logger.critical(f'Failed to connect to PV {pv_name} for signal with name {signal_name}. No more attempts will be perfomed for the next {self._ban_period} seconds')
-                        #    self._banned_pvs[pv_name] = time.time()
-                    except Exception as e:
-                        self._logger.critical(f'Failed to write value: {value} to PV {pv_name} for signal with name {signal_name}. Exception: {e}. No more attempts will be perfomed for the next {self._ban_period} seconds')
-                        self._banned_pvs[pv_name] = time.time()
+                    pv_names.append(pv_name)
+                    pv_value = self._signals_def[signal_name]['Value']
+                    pv_values.append(pv_value)
+                    
 
+            if pv_names:
+                if self._caput_executor_status is None or self._caput_executor_status.done():
+                    self._caput_executor_status = self._caput_executor.submit(self._async_caput_many, pv_names, pv_values)
 
         return ok
+
+    def _async_caput_many(self, pv_names, pv_values):
+        try:
+            epics.caput_many(pv_names, pv_values)
+        except Exception as e:
+            logger.critical(f'Failed to caput_many with error: {e}')
+
  
 class EPICSPVACommon(DataSource):
     
