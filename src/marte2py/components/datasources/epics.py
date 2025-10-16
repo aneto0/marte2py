@@ -57,11 +57,13 @@ class EPICSCAOutput(DataSource):
         self._ban_period = 600
         self._synch_broker_set = False
         self._context_set = False
-        self._ignored_pv_names = []
-        self._max_workers = 1 #It is implemented for max_workers > 1, but the backend is core dumping with max_workers>2...
+        self._ignored_pv_name= []
+        self._max_workers = 1 #It is implemented for max_workers > 1, but the backend when using caput_many is core dumping with max_workers>2... with chids, it seems to support more workers but I didn't see any performance improvement
         self._pv_names = []
         self._caput_executor = ThreadPoolExecutor(max_workers=self._max_workers)
         self._caput_executor_status = [None] * self._max_workers
+        self._chids = {}
+        self._ignored_pv_names = []
 
 
     def initialise(self, cfg_data):
@@ -137,10 +139,31 @@ class EPICSCAOutput(DataSource):
         return ok
 
     def _async_caput_many(self, pv_names, pv_values):
-        try:
-            epics.caput_many(pv_names, pv_values)
-        except Exception as e:
-            logger.critical(f'Failed to caput_many with error: {e}')
+        #epics.caput_many(pv_names, pv_values)
+        pvs_created = pv_names[0] in self._chids
+        if not pvs_created:
+            for pv_name in pv_names:
+                try:
+                    if pv_name not in self._chids:
+                        self._chids[pv_name] = ca.create_channel(pv_name)
+                except Exception as e:
+                    logger.critical(f'Failed to caput_many with error: {e}')
+
+            ca.pend_io(1.0)
+
+        for pv_name, pv_value in zip(pv_names, pv_values):
+            ca.put(self._chids[pv_name], pv_value, wait=False)
+        ca.flush_io()
+
+        """
+        for pv_name, pv_value in zip(pv_names, pv_values):
+            try:
+                ret = epics.get_pv(pv_name).put(pv_value, wait=False)
+                #ret = epics.caput(pv_name, pv_value, wait=False)
+                #print(ret)
+            except Exception as e:
+                logger.critical(f'Failed to caput_many with error: {e}')
+        """
 
  
 class EPICSPVACommon(DataSource):
